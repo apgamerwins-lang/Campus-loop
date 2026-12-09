@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">CampusLoop</string>
+    <string name="tagline">Buy Smart. Sell Easy. Stay Connected.</string>
+    <string name="hero_title">Give Your Old Stuff a New Home</string>
+    <string name="hero_subtitle">Buy and sell within your campus community.</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_sell">Sell</string>
+    <string name="nav_messages">Messages</string>
+    <string name="nav_profile">Profile</string>
+    <string name="cta_sell_item">Start Selling</string>
+    <string name="cd_campus_hero">CampusLoop marketplace hero banner</string>
+    <string name="cd_empty_listings">No listings illustration</string>
+    <string name="cd_safe_meetup">Safe campus meetup illustration</string>
+</resources>

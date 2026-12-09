@@ -1,0 +1,6 @@
+{
+  "name": "CampusLoop",
+  "description": "CampusLoop — Student-to-student college marketplace to buy, sell, and exchange books, electronics, cycles, and hostel essentials safely.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
