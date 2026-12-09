@@ -25,6 +25,7 @@ import com.example.data.model.ReportInsertDto
 import com.example.data.model.ReviewDto
 import com.example.data.model.ReviewInsertDto
 import com.example.data.model.ReviewWithAuthor
+import com.example.data.model.SellMediaSlot
 import com.example.data.model.StudentProfile
 import com.example.data.model.TransactionDto
 import com.example.data.model.TransactionInsertDto
@@ -59,7 +60,11 @@ private data class ListingStatusPatch(val status: String)
 @Serializable
 private data class ListingEditPatch(
   val title: String,
+  val brand: String = "",
   val description: String,
+  @SerialName("college_id") val collegeId: String? = null,
+  @SerialName("college_name") val collegeName: String,
+  @SerialName("campus_name") val campusName: String = "",
   @SerialName("category_id") val categoryId: String? = null,
   @SerialName("category_name") val categoryName: String,
   @SerialName("selling_price") val sellingPrice: Double,
@@ -70,6 +75,11 @@ private data class ListingEditPatch(
   @SerialName("contact_preference") val contactPreference: String,
   @SerialName("academic_tag") val academicTag: String,
   val status: String,
+)
+
+@Serializable
+private data class ImageSortOrderPatch(
+  @SerialName("sort_order") val sortOrder: Int,
 )
 
 @Serializable
@@ -163,9 +173,11 @@ class MarketplaceRepository {
       val q = filter.query.trim().lowercase()
       rawListings.filter {
         it.title.lowercase().contains(q) ||
+          it.brand.lowercase().contains(q) ||
           it.description.lowercase().contains(q) ||
           it.categoryName.lowercase().contains(q) ||
           it.collegeName.lowercase().contains(q) ||
+          it.campusName.lowercase().contains(q) ||
           it.academicTag.lowercase().contains(q)
       }
     }
@@ -203,7 +215,11 @@ class MarketplaceRepository {
     context: Context,
     sellerProfile: StudentProfile,
     title: String,
+    brand: String,
     description: String,
+    collegeId: String?,
+    collegeName: String,
+    campusName: String,
     categoryId: String?,
     categoryName: String,
     sellingPrice: Double,
@@ -213,20 +229,25 @@ class MarketplaceRepository {
     meetupLocation: String,
     contactPreference: String,
     academicTag: String,
-    imageUris: List<Uri>,
+    mediaSlots: List<SellMediaSlot>,
     publishImmediately: Boolean,
+    onUploadProgress: (completed: Int, total: Int, statusText: String) -> Unit = { _, _, _ -> },
   ): Result<MarketplaceListing> = runCatching {
     require(isConfigured) { "Configure SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets first." }
     val resolvedCatId = categoryId?.takeIf { it.isNotBlank() && !it.startsWith("cat-") }
+    val resolvedCollegeId = (collegeId ?: sellerProfile.collegeId)?.takeIf { it.isNotBlank() && !it.startsWith("col-") }
+    val resolvedCollegeName = collegeName.trim().ifBlank { sellerProfile.collegeName }
     val inserted = client.from("listings")
       .insert(
         ListingInsertDto(
           sellerId = sellerProfile.id,
-          collegeId = sellerProfile.collegeId?.takeIf { it.isNotBlank() && !it.startsWith("col-") },
-          collegeName = sellerProfile.collegeName,
+          collegeId = resolvedCollegeId,
+          collegeName = resolvedCollegeName,
+          campusName = campusName.trim(),
           categoryId = resolvedCatId,
           categoryName = categoryName,
           title = title.trim(),
+          brand = brand.trim(),
           description = description.trim(),
           sellingPrice = sellingPrice,
           originalPrice = originalPrice,
@@ -240,26 +261,43 @@ class MarketplaceRepository {
       ) { select() }
       .decodeSingle<ListingDto>()
 
-    val uploadedImages = uploadImagesForListing(context, sellerProfile.id, inserted.id, imageUris, startOrder = 0)
+    val localUrisWithOrder = mediaSlots.mapIndexedNotNull { idx, slot ->
+      (slot as? SellMediaSlot.Local)?.let { idx to Uri.parse(it.uriString) }
+    }
+    val uploadedImages = uploadImagesWithOrder(
+      context = context,
+      sellerId = sellerProfile.id,
+      listingId = inserted.id,
+      orderedUris = localUrisWithOrder,
+      onUploadProgress = onUploadProgress,
+    )
     MarketplaceListing(listing = inserted, images = uploadedImages, seller = sellerProfile, isWishlisted = false)
   }
 
-  private suspend fun uploadImagesForListing(
+  private fun resolveImageContentType(mimeType: String): ContentType = when (mimeType.lowercase()) {
+    "image/png" -> ContentType.Image.PNG
+    "image/webp" -> ContentType("image", "webp")
+    else -> ContentType.Image.JPEG
+  }
+
+  private suspend fun uploadImagesWithOrder(
     context: Context,
     sellerId: String,
     listingId: String,
-    imageUris: List<Uri>,
-    startOrder: Int,
+    orderedUris: List<Pair<Int, Uri>>,
+    onUploadProgress: (completed: Int, total: Int, statusText: String) -> Unit = { _, _, _ -> },
   ): List<ListingImageDto> {
-    if (imageUris.isEmpty()) return emptyList()
+    if (orderedUris.isEmpty()) return emptyList()
     val uploaded = mutableListOf<ListingImageDto>()
     val bucket = client.storage.from("listing-images")
-    imageUris.forEachIndexed { idx, uri ->
+    val total = orderedUris.size
+    orderedUris.forEachIndexed { uploadIdx, (sortOrder, uri) ->
+      onUploadProgress(uploadIdx, total, "Preparing & uploading photo ${uploadIdx + 1} of $total...")
       val payload = ImageUploadHelper.validateAndCompress(context, uri).getOrThrow()
-      val storagePath = "$sellerId/$listingId/${startOrder + idx}_${UUID.randomUUID()}.${payload.extension}"
+      val storagePath = "$sellerId/$listingId/${sortOrder}_${UUID.randomUUID()}.${payload.extension}"
       bucket.upload(storagePath, payload.bytes) {
         upsert = false
-        contentType = ContentType.Image.JPEG
+        contentType = resolveImageContentType(payload.mimeType)
       }
       val url = bucket.publicUrl(storagePath)
       val savedImg = client.from("listing_images")
@@ -268,11 +306,12 @@ class MarketplaceRepository {
             listingId = listingId,
             imageUrl = url,
             storagePath = storagePath,
-            sortOrder = startOrder + idx,
+            sortOrder = sortOrder,
           )
         ) { select() }
         .decodeSingle<ListingImageDto>()
       uploaded += savedImg
+      onUploadProgress(uploadIdx + 1, total, "Uploaded photo ${uploadIdx + 1} of $total")
     }
     return uploaded
   }
@@ -282,7 +321,11 @@ class MarketplaceRepository {
     sellerId: String,
     listingId: String,
     title: String,
+    brand: String,
     description: String,
+    collegeId: String?,
+    collegeName: String,
+    campusName: String,
     categoryId: String?,
     categoryName: String,
     sellingPrice: Double,
@@ -293,16 +336,21 @@ class MarketplaceRepository {
     contactPreference: String,
     academicTag: String,
     status: String,
-    newImageUris: List<Uri>,
-    removedImageIds: List<String>,
-    existingImageCount: Int,
+    mediaSlots: List<SellMediaSlot>,
+    removedImages: List<ListingImageDto>,
+    onUploadProgress: (completed: Int, total: Int, statusText: String) -> Unit = { _, _, _ -> },
   ): Result<Unit> = runCatching {
     require(isConfigured) { "Supabase is not configured." }
     val resolvedCatId = categoryId?.takeIf { it.isNotBlank() && !it.startsWith("cat-") }
+    val resolvedCollegeId = collegeId?.takeIf { it.isNotBlank() && !it.startsWith("col-") }
     client.from("listings").update(
       ListingEditPatch(
         title = title.trim(),
+        brand = brand.trim(),
         description = description.trim(),
+        collegeId = resolvedCollegeId,
+        collegeName = collegeName.trim(),
+        campusName = campusName.trim(),
         categoryId = resolvedCatId,
         categoryName = categoryName,
         sellingPrice = sellingPrice,
@@ -316,13 +364,40 @@ class MarketplaceRepository {
       )
     ) { filter { eq("id", listingId) } }
 
-    if (removedImageIds.isNotEmpty()) {
-      client.from("listing_images").delete {
-        filter { isIn("id", removedImageIds) }
+    if (removedImages.isNotEmpty()) {
+      val removedIds = removedImages.map { it.id }.filter(String::isNotBlank)
+      if (removedIds.isNotEmpty()) {
+        client.from("listing_images").delete {
+          filter { isIn("id", removedIds) }
+        }
+      }
+      val paths = removedImages.mapNotNull { it.storagePath.takeIf(String::isNotBlank) }
+      if (paths.isNotEmpty()) {
+        runCatching { client.storage.from("listing-images").delete(paths) }
       }
     }
-    if (newImageUris.isNotEmpty()) {
-      uploadImagesForListing(context, sellerId, listingId, newImageUris, startOrder = existingImageCount)
+
+    // Update cover/sort order for retained existing photos
+    mediaSlots.forEachIndexed { idx, slot ->
+      if (slot is SellMediaSlot.Existing && slot.image.sortOrder != idx) {
+        client.from("listing_images").update(ImageSortOrderPatch(sortOrder = idx)) {
+          filter { eq("id", slot.image.id) }
+        }
+      }
+    }
+
+    // Upload newly added/replaced local photos with their exact slot sortOrder
+    val localUrisWithOrder = mediaSlots.mapIndexedNotNull { idx, slot ->
+      (slot as? SellMediaSlot.Local)?.let { idx to Uri.parse(it.uriString) }
+    }
+    if (localUrisWithOrder.isNotEmpty()) {
+      uploadImagesWithOrder(
+        context = context,
+        sellerId = sellerId,
+        listingId = listingId,
+        orderedUris = localUrisWithOrder,
+        onUploadProgress = onUploadProgress,
+      )
     }
   }
 
@@ -357,6 +432,15 @@ class MarketplaceRepository {
 
   suspend fun deleteListing(listingId: String): Result<Unit> = runCatching {
     require(isConfigured) { "Supabase is not configured." }
+    val existingImages = runCatching {
+      client.from("listing_images")
+        .select { filter { eq("listing_id", listingId) } }
+        .decodeList<ListingImageDto>()
+    }.getOrDefault(emptyList())
+    val paths = existingImages.mapNotNull { it.storagePath.takeIf(String::isNotBlank) }
+    if (paths.isNotEmpty()) {
+      runCatching { client.storage.from("listing-images").delete(paths) }
+    }
     client.from("listings").delete { filter { eq("id", listingId) } }
   }
 

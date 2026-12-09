@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -45,14 +47,18 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Preview
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,21 +71,24 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,12 +102,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.CampusPresets
 import com.example.data.model.Formatters
 import com.example.data.model.ListingImageDto
 import com.example.data.model.MarketplaceListing
+import com.example.data.model.SellMediaSlot
+import com.example.data.remote.ImageUploadHelper
 import com.example.ui.components.CampusSafetyBanner
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ListingModeBadge
@@ -106,6 +118,7 @@ import com.example.ui.components.StudentAvatar
 import com.example.ui.components.VerifiedStudentBadge
 import com.example.ui.theme.LocalCampusColors
 import com.example.ui.viewmodel.CampusLoopUiState
+import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -114,7 +127,10 @@ fun SellItemScreen(
   editingListing: MarketplaceListing? = null,
   onPublishOrSave: (
     title: String,
+    brand: String,
     description: String,
+    collegeName: String,
+    campusName: String,
     categoryName: String,
     sellingPrice: Double,
     originalPrice: Double?,
@@ -123,84 +139,177 @@ fun SellItemScreen(
     meetupLocation: String,
     contactPreference: String,
     academicTag: String,
-    newImageUris: List<Uri>,
-    removedImageIds: List<String>,
-    remainingExistingCount: Int,
+    mediaSlots: List<SellMediaSlot>,
+    removedImages: List<ListingImageDto>,
     publishImmediately: Boolean,
   ) -> Unit,
+  onChangeStatus: (String, String) -> Unit = { _, _ -> },
+  onMarkSoldWithBuyer: (MarketplaceListing, String, Double) -> Unit = { _, _, _ -> },
+  onDeleteListing: (String) -> Unit = {},
   onBack: () -> Unit,
 ) {
+  val context = LocalContext.current
   val campusColors = LocalCampusColors.current
   val isEditMode = editingListing != null
 
-  var title by remember(editingListing) { mutableStateOf(editingListing?.listing?.title ?: "") }
-  var description by remember(editingListing) { mutableStateOf(editingListing?.listing?.description ?: "") }
-  var selectedCategory by remember(editingListing) {
+  val listingKey = editingListing?.listing?.id
+  var title by remember(listingKey) { mutableStateOf(editingListing?.listing?.title ?: "") }
+  var brand by remember(listingKey) { mutableStateOf(editingListing?.listing?.brand ?: "") }
+  var description by remember(listingKey) { mutableStateOf(editingListing?.listing?.description ?: "") }
+  var selectedCategory by remember(listingKey) {
     mutableStateOf(editingListing?.listing?.categoryName ?: uiState.categories.firstOrNull()?.name ?: "Books & Study Material")
   }
-  var sellingPriceText by remember(editingListing) {
-    mutableStateOf(editingListing?.listing?.sellingPrice?.toInt()?.toString() ?: "")
+  var sellingPriceText by remember(listingKey) {
+    mutableStateOf(
+      editingListing?.listing?.sellingPrice?.takeIf { it > 0 }?.toInt()?.toString() ?: ""
+    )
   }
-  var originalPriceText by remember(editingListing) {
-    mutableStateOf(editingListing?.listing?.originalPrice?.toInt()?.toString() ?: "")
+  var originalPriceText by remember(listingKey) {
+    mutableStateOf(
+      editingListing?.listing?.originalPrice?.takeIf { it > 0 }?.toInt()?.toString() ?: ""
+    )
   }
-  var condition by remember(editingListing) { mutableStateOf(editingListing?.listing?.condition ?: "Like New") }
-  var isNegotiable by remember(editingListing) { mutableStateOf(editingListing?.listing?.isNegotiable ?: true) }
-  var meetupLocation by remember(editingListing) {
-    mutableStateOf(editingListing?.listing?.meetupLocation ?: "Central Library / Main Canteen")
+  var condition by remember(listingKey) {
+    val raw = editingListing?.listing?.condition ?: "Like New"
+    mutableStateOf(if (raw == "New") "Brand New" else raw)
   }
-  var contactPreference by remember(editingListing) {
+  var isNegotiable by remember(listingKey) { mutableStateOf(editingListing?.listing?.isNegotiable ?: true) }
+  var collegeName by remember(listingKey, uiState.currentProfile?.collegeName) {
+    mutableStateOf(
+      editingListing?.listing?.collegeName?.ifBlank { uiState.currentProfile?.collegeName.orEmpty() }
+        ?: uiState.currentProfile?.collegeName.orEmpty()
+    )
+  }
+  var campusName by remember(listingKey) {
+    mutableStateOf(editingListing?.listing?.campusName?.ifBlank { "Main Campus" } ?: "Main Campus")
+  }
+  var meetupLocation by remember(listingKey) {
+    mutableStateOf(editingListing?.listing?.meetupLocation?.ifBlank { "Central Library" } ?: "Central Library")
+  }
+  var contactPreference by remember(listingKey) {
     mutableStateOf(editingListing?.listing?.contactPreference ?: CampusPresets.contactPreferences.first())
   }
-  var academicTag by remember(editingListing) {
+  var academicTag by remember(listingKey) {
     mutableStateOf(editingListing?.listing?.academicTag?.ifBlank { CampusPresets.academicTags.first() } ?: CampusPresets.academicTags.first())
   }
 
-  val keptExistingImages = remember(editingListing) {
-    mutableStateListOf<ListingImageDto>().apply {
-      addAll(editingListing?.images?.sortedBy { it.sortOrder }.orEmpty())
+  val mediaSlots = remember(listingKey) {
+    mutableStateListOf<SellMediaSlot>().apply {
+      editingListing?.images
+        ?.sortedBy { it.sortOrder }
+        ?.take(CampusPresets.MAX_LISTING_IMAGES)
+        ?.forEach { add(SellMediaSlot.Existing(it)) }
     }
   }
-  val removedImageIds = remember(editingListing) { mutableStateListOf<String>() }
-  val selectedImageUris = remember(editingListing) { mutableStateListOf<Uri>() }
+  val removedExistingImages = remember(listingKey) { mutableStateListOf<ListingImageDto>() }
 
   var categoryExpanded by remember { mutableStateOf(false) }
+  var collegeExpanded by remember { mutableStateOf(false) }
   var academicExpanded by remember { mutableStateOf(false) }
   var contactExpanded by remember { mutableStateOf(false) }
   var validationError by remember { mutableStateOf<String?>(null) }
   var showPreviewSheet by remember { mutableStateOf(false) }
+  var replaceTargetIndex by remember { mutableIntStateOf(-1) }
+  var showDeleteConfirm by remember { mutableStateOf(false) }
+  var showMarkSoldDialog by remember { mutableStateOf(false) }
 
-  val totalImages = keptExistingImages.size + selectedImageUris.size
+  val totalImages = mediaSlots.size
 
   val multiPhotoLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5),
+    contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = CampusPresets.MAX_LISTING_IMAGES),
   ) { uris ->
     if (uris.isNotEmpty()) {
-      val remaining = (5 - totalImages).coerceAtLeast(0)
-      selectedImageUris.addAll(uris.take(remaining))
+      val remaining = (CampusPresets.MAX_LISTING_IMAGES - mediaSlots.size).coerceAtLeast(0)
+      val rejectedMessages = mutableListOf<String>()
+      uris.take(remaining).forEach { uri ->
+        val check = ImageUploadHelper.validateSelection(context, uri)
+        if (check.isSuccess) {
+          mediaSlots.add(SellMediaSlot.Local(uri.toString(), UUID.randomUUID().toString()))
+        } else {
+          rejectedMessages += check.exceptionOrNull()?.localizedMessage ?: "Unsupported file"
+        }
+      }
+      if (rejectedMessages.isNotEmpty()) {
+        validationError = rejectedMessages.first()
+      } else {
+        validationError = null
+      }
+    }
+  }
+
+  val singleAddLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    if (uri != null && mediaSlots.size < CampusPresets.MAX_LISTING_IMAGES) {
+      val check = ImageUploadHelper.validateSelection(context, uri)
+      if (check.isSuccess) {
+        mediaSlots.add(SellMediaSlot.Local(uri.toString(), UUID.randomUUID().toString()))
+        validationError = null
+      } else {
+        validationError = check.exceptionOrNull()?.localizedMessage ?: "Unsupported image file"
+      }
+    }
+  }
+
+  val replacePhotoLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    val targetIdx = replaceTargetIndex
+    replaceTargetIndex = -1
+    if (uri != null && targetIdx in mediaSlots.indices) {
+      val check = ImageUploadHelper.validateSelection(context, uri)
+      if (check.isSuccess) {
+        val oldSlot = mediaSlots[targetIdx]
+        if (oldSlot is SellMediaSlot.Existing) {
+          removedExistingImages.add(oldSlot.image)
+        }
+        mediaSlots[targetIdx] = SellMediaSlot.Local(uri.toString(), UUID.randomUUID().toString())
+        validationError = null
+      } else {
+        validationError = check.exceptionOrNull()?.localizedMessage ?: "Unsupported image file"
+      }
     }
   }
 
   fun validateForm(): Pair<Double, Double?>? {
     val sell = sellingPriceText.toDoubleOrNull()
-    val orig = originalPriceText.toDoubleOrNull()
+    val orig = if (originalPriceText.isBlank()) null else originalPriceText.toDoubleOrNull()
     validationError = when {
-      title.trim().length < 3 -> "Product title must be at least 3 characters."
-      description.trim().length < 10 -> "Add a helpful description (at least 10 characters)."
-      sell == null || sell <= 0 -> "Enter a valid selling price in ₹."
-      orig != null && orig < sell -> "Original price should be greater than or equal to selling price."
-      meetupLocation.trim().length < 3 -> "Specify a safe public campus meetup location."
+      mediaSlots.isEmpty() -> "Please add at least 1 product photo (up to 8 supported)."
+      title.trim().length < 3 -> "Product name must be at least 3 characters."
+      description.trim().length < 10 -> "Add a detailed description (at least 10 characters)."
+      selectedCategory.isBlank() -> "Select a product category."
+      condition.isBlank() -> "Select the item condition."
+      sell == null || sell <= 0.0 -> "Enter a valid positive selling price in ₹."
+      originalPriceText.isNotBlank() && (orig == null || orig <= 0.0) -> "Original purchase price must be a positive number."
+      orig != null && orig < sell -> "Original purchase price should be greater than or equal to selling price."
+      collegeName.trim().length < 2 -> "Enter or select your college name."
+      meetupLocation.trim().length < 3 -> "Specify a preferred public campus meetup location."
       else -> null
     }
     return if (validationError == null && sell != null) sell to orig else null
   }
 
   Scaffold(
+    containerColor = MaterialTheme.colorScheme.background,
     topBar = {
       TopAppBar(
-        title = { Text(if (isEditMode) "Edit Listing" else "Sell an Item", color = MaterialTheme.colorScheme.primary) },
+        title = {
+          Column {
+            Text(
+              text = if (isEditMode) "Edit Listing" else "Sell an Item",
+              color = MaterialTheme.colorScheme.primary,
+              style = MaterialTheme.typography.titleLarge,
+            )
+            Text(
+              text = if (isEditMode) "Update details, photos, or status" else "List directly to your campus marketplace",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        },
         navigationIcon = {
-          IconButton(onClick = onBack) {
+          IconButton(onClick = onBack, modifier = Modifier.testTag("sell_back_btn")) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
           }
         },
@@ -226,229 +335,639 @@ fun SellItemScreen(
     ) {
       Column(
         modifier = Modifier
-          .widthIn(max = 620.dp)
+          .widthIn(max = 680.dp)
           .fillMaxWidth()
           .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
-        if (validationError != null) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.errorContainer,
-            modifier = Modifier.fillMaxWidth(),
+        if (uiState.isActionBusy || uiState.uploadProgress != null) {
+          Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = campusColors.mintContainer),
+            border = BorderStroke(1.dp, campusColors.mintHighlight),
+            modifier = Modifier.fillMaxWidth().testTag("upload_progress_card"),
           ) {
-            Text(
-              text = validationError ?: "",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onErrorContainer,
-              modifier = Modifier.padding(12.dp),
-            )
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                  text = uiState.uploadStatusText ?: "Saving your listing...",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.weight(1f),
+                )
+                uiState.uploadProgress?.let { pct ->
+                  Text(
+                    text = "${(pct * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+              }
+              val progress = uiState.uploadProgress
+              if (progress != null) {
+                LinearProgressIndicator(
+                  progress = { progress },
+                  modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                  color = MaterialTheme.colorScheme.primary,
+                  trackColor = MaterialTheme.colorScheme.surface,
+                )
+              } else {
+                LinearProgressIndicator(
+                  modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                  color = MaterialTheme.colorScheme.primary,
+                  trackColor = MaterialTheme.colorScheme.surface,
+                )
+              }
+            }
           }
         }
 
-        Text("Product Photos ($totalImages/5)", style = MaterialTheme.typography.titleSmall)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          if (totalImages < 5) {
-            item {
-              Card(
-                modifier = Modifier
-                  .size(96.dp)
-                  .clickable {
-                    multiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        if (validationError != null) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.errorContainer,
+            modifier = Modifier.fillMaxWidth().testTag("sell_validation_error"),
+          ) {
+            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+              Text(
+                text = validationError ?: "",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f),
+              )
+              IconButton(onClick = { validationError = null }, modifier = Modifier.size(28.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Dismiss error", tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(16.dp))
+              }
+            }
+          }
+        }
+
+        // SECTION 1 — PRODUCT IMAGES
+        Card(
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Product Images ($totalImages/${CampusPresets.MAX_LISTING_IMAGES})",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = "JPG, PNG, WEBP • Tap ★ Cover to change primary photo",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              if (totalImages > 0) {
+                Surface(shape = RoundedCornerShape(999.dp), color = campusColors.mintContainer) {
+                  Text(
+                    text = "Cover: #1",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  )
+                }
+              }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              if (totalImages < CampusPresets.MAX_LISTING_IMAGES) {
+                item(key = "add_photo_tile") {
+                  Card(
+                    modifier = Modifier
+                      .width(120.dp)
+                      .height(152.dp)
+                      .clickable(enabled = !uiState.isActionBusy) {
+                        val remaining = CampusPresets.MAX_LISTING_IMAGES - totalImages
+                        if (remaining <= 1) {
+                          singleAddLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        } else {
+                          multiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                      }
+                      .testTag("add_listing_photos_btn"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = campusColors.mintContainer),
+                    border = BorderStroke(1.dp, campusColors.mintHighlight),
+                  ) {
+                    Column(
+                      modifier = Modifier.fillMaxSize().padding(10.dp),
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      verticalArrangement = Arrangement.Center,
+                    ) {
+                      Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                          Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Add product photos", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                        }
+                      }
+                      Spacer(modifier = Modifier.height(8.dp))
+                      Text("Add Photos", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                      Text(
+                        "${CampusPresets.MAX_LISTING_IMAGES - totalImages} slots left",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
                   }
-                  .testTag("add_listing_photos_btn"),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = campusColors.mintContainer),
-                border = BorderStroke(1.dp, campusColors.mintHighlight),
-              ) {
-                Column(
-                  modifier = Modifier.fillMaxSize(),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.Center,
+                }
+              }
+
+              itemsIndexed(mediaSlots, key = { _, slot -> slot.stableKey }) { index, slot ->
+                val isCover = index == 0
+                val model: Any = when (slot) {
+                  is SellMediaSlot.Existing -> slot.image.imageUrl
+                  is SellMediaSlot.Local -> Uri.parse(slot.uriString)
+                }
+                Card(
+                  modifier = Modifier.width(128.dp).height(152.dp),
+                  shape = RoundedCornerShape(14.dp),
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                  border = BorderStroke(
+                    width = if (isCover) 2.dp else 1.dp,
+                    color = if (isCover) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                  ),
                 ) {
-                  Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Upload product photos", tint = MaterialTheme.colorScheme.primary)
-                  Spacer(modifier = Modifier.height(4.dp))
-                  Text("Add Photos", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                  Column(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxWidth().height(108.dp)) {
+                      AsyncImage(
+                        model = model,
+                        contentDescription = "Product image ${index + 1}",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                      )
+                      Surface(
+                        shape = RoundedCornerShape(bottomEnd = 10.dp),
+                        color = if (isCover) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                        modifier = Modifier.align(Alignment.TopStart),
+                      ) {
+                        Row(
+                          modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                          if (isCover) {
+                            Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(11.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                          }
+                          Text(
+                            text = if (isCover) "COVER" else "#${index + 1}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isCover) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                          )
+                        }
+                      }
+                      IconButton(
+                        onClick = {
+                          if (!uiState.isActionBusy) {
+                            val removed = mediaSlots.removeAt(index)
+                            if (removed is SellMediaSlot.Existing) {
+                              removedExistingImages.add(removed.image)
+                            }
+                          }
+                        },
+                        modifier = Modifier
+                          .align(Alignment.TopEnd)
+                          .padding(4.dp)
+                          .size(28.dp)
+                          .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f), CircleShape)
+                          .testTag("remove_photo_$index"),
+                      ) {
+                        Icon(Icons.Default.Close, contentDescription = "Remove photo", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+                      }
+                    }
+
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 4.dp),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      if (isCover) {
+                        Text(
+                          text = "Primary",
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.primary,
+                          modifier = Modifier.padding(start = 6.dp),
+                        )
+                      } else {
+                        TextButton(
+                          onClick = {
+                            if (!uiState.isActionBusy) {
+                              val moved = mediaSlots.removeAt(index)
+                              mediaSlots.add(0, moved)
+                            }
+                          },
+                          modifier = Modifier.testTag("set_cover_$index"),
+                          contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        ) {
+                          Icon(Icons.Outlined.StarOutline, contentDescription = "Set as cover", modifier = Modifier.size(13.dp))
+                          Spacer(modifier = Modifier.width(2.dp))
+                          Text("Cover", style = MaterialTheme.typography.labelSmall)
+                        }
+                      }
+
+                      IconButton(
+                        onClick = {
+                          if (!uiState.isActionBusy) {
+                            replaceTargetIndex = index
+                            replacePhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                          }
+                        },
+                        modifier = Modifier.size(34.dp).testTag("replace_photo_$index"),
+                      ) {
+                        Icon(Icons.Default.SwapHoriz, contentDescription = "Replace photo", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                      }
+                    }
+                  }
                 }
               }
             }
           }
-          items(keptExistingImages, key = { "existing_${it.id}" }) { img ->
-            Box(modifier = Modifier.size(96.dp)) {
-              AsyncImage(
-                model = img.imageUrl,
-                contentDescription = "Existing product photo",
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
-                contentScale = ContentScale.Crop,
-              )
-              IconButton(
-                onClick = {
-                  keptExistingImages.remove(img)
-                  removedImageIds.add(img.id)
-                },
-                modifier = Modifier
-                  .align(Alignment.TopEnd)
-                  .size(26.dp)
-                  .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), CircleShape),
-              ) {
-                Icon(Icons.Default.Close, contentDescription = "Remove photo", modifier = Modifier.size(14.dp))
-              }
-            }
-          }
-          items(selectedImageUris) { uri ->
-            Box(modifier = Modifier.size(96.dp)) {
-              AsyncImage(
-                model = uri,
-                contentDescription = "Selected product photo",
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
-                contentScale = ContentScale.Crop,
-              )
-              IconButton(
-                onClick = { selectedImageUris.remove(uri) },
-                modifier = Modifier
-                  .align(Alignment.TopEnd)
-                  .size(26.dp)
-                  .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), CircleShape),
-              ) {
-                Icon(Icons.Default.Close, contentDescription = "Remove photo", modifier = Modifier.size(14.dp))
-              }
-            }
-          }
         }
 
-        OutlinedTextField(
-          value = title,
-          onValueChange = { title = it },
-          label = { Text("Product Title *") },
-          placeholder = { Text("e.g., Casio fx-991EX Scientific Calculator") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth().testTag("sell_title_input"),
-        )
-
-        OutlinedTextField(
-          value = description,
-          onValueChange = { description = it },
-          label = { Text("Description *") },
-          placeholder = { Text("Mention semester usage, accessories included, scratches if any...") },
-          minLines = 3,
-          maxLines = 6,
-          modifier = Modifier.fillMaxWidth().testTag("sell_description_input"),
-        )
-
-        ExposedDropdownMenuBox(expanded = categoryExpanded, onExpandedChange = { categoryExpanded = !categoryExpanded }) {
-          OutlinedTextField(
-            value = selectedCategory,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text("Category *") },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
-            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-          )
-          ExposedDropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
-            uiState.categories.forEach { cat ->
-              DropdownMenuItem(
-                text = { Text(cat.name) },
-                onClick = { selectedCategory = cat.name; categoryExpanded = false },
-              )
-            }
-          }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-          OutlinedTextField(
-            value = sellingPriceText,
-            onValueChange = { sellingPriceText = it.filter(Char::isDigit) },
-            label = { Text("Selling Price (₹) *") },
-            prefix = { Text("₹ ") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            singleLine = true,
-            modifier = Modifier.weight(1f).testTag("sell_price_input"),
-          )
-          OutlinedTextField(
-            value = originalPriceText,
-            onValueChange = { originalPriceText = it.filter(Char::isDigit) },
-            label = { Text("Original MRP (₹)") },
-            prefix = { Text("₹ ") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-          )
-        }
-
-        Text("Condition *", style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          CampusPresets.conditions.forEach { cond ->
-            FilterChip(
-              selected = condition == cond,
-              onClick = { condition = cond },
-              label = { Text(cond) },
-              colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = campusColors.mintContainer,
-                selectedLabelColor = MaterialTheme.colorScheme.primary,
-              ),
-            )
-          }
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
+        // SECTION 2 — PRODUCT DETAILS
+        Card(
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text("Price Negotiable", style = MaterialTheme.typography.titleSmall)
-            Text(
-              if (isNegotiable) "Buyers can negotiate in chat" else "Fixed price listing",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Switch(checked = isNegotiable, onCheckedChange = { isNegotiable = it })
-        }
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Product Details", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
 
-        ExposedDropdownMenuBox(expanded = academicExpanded, onExpandedChange = { academicExpanded = !academicExpanded }) {
-          OutlinedTextField(
-            value = academicTag,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text("Academic Department / Tag") },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = academicExpanded) },
-            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-          )
-          ExposedDropdownMenu(expanded = academicExpanded, onDismissRequest = { academicExpanded = false }) {
-            CampusPresets.academicTags.forEach { tag ->
-              DropdownMenuItem(
-                text = { Text(tag) },
-                onClick = { academicTag = tag; academicExpanded = false },
+            OutlinedTextField(
+              value = title,
+              onValueChange = { title = it },
+              label = { Text("Product Name *") },
+              placeholder = { Text("e.g., Casio fx-991EX Scientific Calculator") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("sell_title_input"),
+            )
+
+            OutlinedTextField(
+              value = description,
+              onValueChange = { description = it },
+              label = { Text("Detailed Description *") },
+              placeholder = { Text("Include semester usage, specs, warranty, accessories, or any wear & tear...") },
+              supportingText = { Text("${description.trim().length} characters (min 10)") },
+              minLines = 3,
+              maxLines = 6,
+              modifier = Modifier.fillMaxWidth().testTag("sell_description_input"),
+            )
+
+            ExposedDropdownMenuBox(expanded = categoryExpanded, onExpandedChange = { categoryExpanded = !categoryExpanded }) {
+              OutlinedTextField(
+                value = selectedCategory,
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("Category *") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
+                modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().testTag("sell_category_dropdown"),
               )
+              ExposedDropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
+                uiState.categories.forEach { cat ->
+                  DropdownMenuItem(
+                    text = { Text(cat.name) },
+                    onClick = { selectedCategory = cat.name; categoryExpanded = false },
+                  )
+                }
+              }
+            }
+
+            OutlinedTextField(
+              value = brand,
+              onValueChange = { brand = it },
+              label = { Text("Brand (Optional)") },
+              placeholder = { Text("e.g., Casio, Apple, HP, Atlas, Pearson") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("sell_brand_input"),
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text("Product Condition *", style = MaterialTheme.typography.titleSmall)
+              FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                CampusPresets.conditions.forEach { cond ->
+                  FilterChip(
+                    selected = condition == cond,
+                    onClick = { condition = cond },
+                    label = { Text(cond) },
+                    modifier = Modifier.testTag("condition_chip_${cond.lowercase().replace(" ", "_")}"),
+                    colors = FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = campusColors.mintContainer,
+                      selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    ),
+                  )
+                }
+              }
+            }
+
+            ExposedDropdownMenuBox(expanded = academicExpanded, onExpandedChange = { academicExpanded = !academicExpanded }) {
+              OutlinedTextField(
+                value = academicTag,
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("Academic Stream / Tag") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = academicExpanded) },
+                modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+              )
+              ExposedDropdownMenu(expanded = academicExpanded, onDismissRequest = { academicExpanded = false }) {
+                CampusPresets.academicTags.forEach { tag ->
+                  DropdownMenuItem(
+                    text = { Text(tag) },
+                    onClick = { academicTag = tag; academicExpanded = false },
+                  )
+                }
+              }
             }
           }
         }
 
-        OutlinedTextField(
-          value = meetupLocation,
-          onValueChange = { meetupLocation = it },
-          label = { Text("Campus Meetup Spot *") },
-          leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
+        // SECTION 3 — PRICING (INR)
+        Card(
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text("Pricing (INR)", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+              val sellVal = sellingPriceText.toDoubleOrNull()
+              val origVal = originalPriceText.toDoubleOrNull()
+              if (sellVal != null && origVal != null && origVal > sellVal && origVal > 0) {
+                val pct = (((origVal - sellVal) / origVal) * 100).toInt().coerceIn(1, 99)
+                Surface(shape = RoundedCornerShape(8.dp), color = campusColors.mintHighlight) {
+                  Text(
+                    text = "$pct% OFF MRP",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                  )
+                }
+              }
+            }
 
-        ExposedDropdownMenuBox(expanded = contactExpanded, onExpandedChange = { contactExpanded = !contactExpanded }) {
-          OutlinedTextField(
-            value = contactPreference,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text("Contact Preference") },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = contactExpanded) },
-            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-          )
-          ExposedDropdownMenu(expanded = contactExpanded, onDismissRequest = { contactExpanded = false }) {
-            CampusPresets.contactPreferences.forEach { pref ->
-              DropdownMenuItem(
-                text = { Text(pref) },
-                onClick = { contactPreference = pref; contactExpanded = false },
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+              OutlinedTextField(
+                value = sellingPriceText,
+                onValueChange = { sellingPriceText = it.filter(Char::isDigit) },
+                label = { Text("Selling Price (₹) *") },
+                prefix = { Text("₹ ") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.weight(1f).testTag("sell_price_input"),
               )
+              OutlinedTextField(
+                value = originalPriceText,
+                onValueChange = { originalPriceText = it.filter(Char::isDigit) },
+                label = { Text("Original MRP (₹)") },
+                prefix = { Text("₹ ") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.weight(1f).testTag("sell_original_price_input"),
+              )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text("Price Type *", style = MaterialTheme.typography.titleSmall)
+              Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                  modifier = Modifier
+                    .weight(1f)
+                    .clickable { isNegotiable = true }
+                    .testTag("pricing_negotiable_card"),
+                  shape = RoundedCornerShape(14.dp),
+                  color = if (isNegotiable) campusColors.mintContainer else MaterialTheme.colorScheme.surface,
+                  border = BorderStroke(
+                    width = if (isNegotiable) 1.5.dp else 1.dp,
+                    color = if (isNegotiable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                  ),
+                ) {
+                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                      text = "Negotiable",
+                      style = MaterialTheme.typography.titleSmall,
+                      color = if (isNegotiable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                      text = "Buyers can send offers",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+                Surface(
+                  modifier = Modifier
+                    .weight(1f)
+                    .clickable { isNegotiable = false }
+                    .testTag("pricing_fixed_card"),
+                  shape = RoundedCornerShape(14.dp),
+                  color = if (!isNegotiable) campusColors.mintContainer else MaterialTheme.colorScheme.surface,
+                  border = BorderStroke(
+                    width = if (!isNegotiable) 1.5.dp else 1.dp,
+                    color = if (!isNegotiable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                  ),
+                ) {
+                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                      text = "Fixed Price",
+                      style = MaterialTheme.typography.titleSmall,
+                      color = if (!isNegotiable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                      text = "Non-negotiable price",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // SECTION 4 — LOCATION & MEETUP
+        Card(
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Location & Meetup", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+
+            ExposedDropdownMenuBox(expanded = collegeExpanded, onExpandedChange = { collegeExpanded = !collegeExpanded }) {
+              OutlinedTextField(
+                value = collegeName,
+                onValueChange = { collegeName = it },
+                label = { Text("College Name *") },
+                placeholder = { Text("Select or enter your college") },
+                leadingIcon = { Icon(Icons.Default.School, contentDescription = null) },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = collegeExpanded) },
+                singleLine = true,
+                modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable).fillMaxWidth().testTag("sell_college_input"),
+              )
+              ExposedDropdownMenu(expanded = collegeExpanded, onDismissRequest = { collegeExpanded = false }) {
+                uiState.colleges.forEach { col ->
+                  DropdownMenuItem(
+                    text = { Text("${col.name} (${col.city})") },
+                    onClick = { collegeName = col.name; collegeExpanded = false },
+                  )
+                }
+              }
+            }
+
+            OutlinedTextField(
+              value = campusName,
+              onValueChange = { campusName = it },
+              label = { Text("Campus Name") },
+              placeholder = { Text("e.g., Main Campus, Shirpur Campus, North Campus") },
+              leadingIcon = { Icon(Icons.Default.LocationCity, contentDescription = null) },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("sell_campus_input"),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              CampusPresets.campusNames.forEach { preset ->
+                SuggestionChip(
+                  onClick = { campusName = preset },
+                  label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
+                )
+              }
+            }
+
+            OutlinedTextField(
+              value = meetupLocation,
+              onValueChange = { meetupLocation = it },
+              label = { Text("Preferred Public Meetup Location *") },
+              placeholder = { Text("e.g., Central Library Entrance, Main Canteen") },
+              leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("sell_meetup_input"),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              CampusPresets.meetupSpots.forEach { spot ->
+                SuggestionChip(
+                  onClick = { meetupLocation = spot },
+                  label = { Text(spot, style = MaterialTheme.typography.labelSmall) },
+                )
+              }
+            }
+
+            ExposedDropdownMenuBox(expanded = contactExpanded, onExpandedChange = { contactExpanded = !contactExpanded }) {
+              OutlinedTextField(
+                value = contactPreference,
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("Contact Preference") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = contactExpanded) },
+                modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+              )
+              ExposedDropdownMenu(expanded = contactExpanded, onDismissRequest = { contactExpanded = false }) {
+                CampusPresets.contactPreferences.forEach { pref ->
+                  DropdownMenuItem(
+                    text = { Text(pref) },
+                    onClick = { contactPreference = pref; contactExpanded = false },
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        // SECTION 5 — EDIT LISTING STATUS MANAGEMENT
+        if (isEditMode && editingListing != null) {
+          val listingStatus = editingListing.listing.status
+          Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = campusColors.sandContainer),
+            border = BorderStroke(1.dp, campusColors.sandAccent),
+          ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text("Listing Controls", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Surface(
+                  shape = RoundedCornerShape(999.dp),
+                  color = when (listingStatus) {
+                    "active" -> campusColors.mintContainer
+                    "sold" -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.surface
+                  },
+                ) {
+                  Text(
+                    text = listingStatus.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  )
+                }
+              }
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                  onClick = {
+                    val next = if (listingStatus == "paused") "active" else "paused"
+                    onChangeStatus(editingListing.listing.id, next)
+                  },
+                  enabled = !uiState.isActionBusy && listingStatus != "sold",
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.weight(1f).testTag("edit_pause_resume_btn"),
+                ) {
+                  Icon(
+                    if (listingStatus == "paused") Icons.Default.PlayArrow else Icons.Default.PauseCircle,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text(if (listingStatus == "paused") "Resume" else "Pause")
+                }
+                if (listingStatus != "sold") {
+                  Button(
+                    onClick = { showMarkSoldDialog = true },
+                    enabled = !uiState.isActionBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).testTag("edit_mark_sold_btn"),
+                  ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Mark Sold")
+                  }
+                }
+              }
+              OutlinedButton(
+                onClick = { showDeleteConfirm = true },
+                enabled = !uiState.isActionBusy,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("edit_delete_listing_btn"),
+              ) {
+                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Delete Listing")
+              }
             }
           }
         }
@@ -471,14 +990,27 @@ fun SellItemScreen(
             onClick = {
               val prices = validateForm() ?: return@OutlinedButton
               onPublishOrSave(
-                title, description, selectedCategory, prices.first, prices.second,
-                condition, isNegotiable, meetupLocation, contactPreference, academicTag,
-                selectedImageUris.toList(), removedImageIds.toList(), keptExistingImages.size, false,
+                title,
+                brand,
+                description,
+                collegeName,
+                campusName,
+                selectedCategory,
+                prices.first,
+                prices.second,
+                condition,
+                isNegotiable,
+                meetupLocation,
+                contactPreference,
+                academicTag,
+                mediaSlots.toList(),
+                removedExistingImages.toList(),
+                false,
               )
             },
             enabled = !uiState.isActionBusy,
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.weight(1f).height(50.dp).testTag("save_draft_btn"),
+            modifier = Modifier.weight(1f).height(52.dp).testTag("save_draft_btn"),
           ) {
             Text("Save Draft")
           }
@@ -486,15 +1018,28 @@ fun SellItemScreen(
             onClick = {
               val prices = validateForm() ?: return@Button
               onPublishOrSave(
-                title, description, selectedCategory, prices.first, prices.second,
-                condition, isNegotiable, meetupLocation, contactPreference, academicTag,
-                selectedImageUris.toList(), removedImageIds.toList(), keptExistingImages.size, true,
+                title,
+                brand,
+                description,
+                collegeName,
+                campusName,
+                selectedCategory,
+                prices.first,
+                prices.second,
+                condition,
+                isNegotiable,
+                meetupLocation,
+                contactPreference,
+                academicTag,
+                mediaSlots.toList(),
+                removedExistingImages.toList(),
+                true,
               )
             },
             enabled = !uiState.isActionBusy,
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.weight(1.3f).height(50.dp).testTag("publish_listing_btn"),
+            modifier = Modifier.weight(1.35f).height(52.dp).testTag("publish_listing_btn"),
           ) {
             if (uiState.isActionBusy) {
               CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
@@ -503,7 +1048,7 @@ fun SellItemScreen(
             }
           }
         }
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(24.dp))
       }
     }
   }
@@ -511,41 +1056,188 @@ fun SellItemScreen(
   if (showPreviewSheet) {
     val sell = sellingPriceText.toDoubleOrNull() ?: 0.0
     val orig = originalPriceText.toDoubleOrNull()
+    val discount = if (orig != null && orig > sell && orig > 0) {
+      (((orig - sell) / orig) * 100).toInt().coerceIn(1, 99)
+    } else null
     ModalBottomSheet(onDismissRequest = { showPreviewSheet = false }) {
       Column(
         modifier = Modifier
           .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
           .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Text("Listing Preview", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-        val previewModel: Any? = selectedImageUris.firstOrNull() ?: keptExistingImages.firstOrNull()?.imageUrl
-        if (previewModel != null) {
-          AsyncImage(
-            model = previewModel,
-            contentDescription = title,
-            modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)),
-            contentScale = ContentScale.Crop,
-          )
-        }
-        Text(title.ifBlank { "Untitled Item" }, style = MaterialTheme.typography.headlineSmall)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Text(Formatters.formatInr(sell), style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-          if (orig != null && orig > sell) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(Formatters.formatInr(orig), style = MaterialTheme.typography.bodyMedium, textDecoration = TextDecoration.LineThrough)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Listing Preview", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+          Surface(shape = RoundedCornerShape(999.dp), color = campusColors.mintContainer) {
+            Text(
+              text = "${mediaSlots.size} photo${if (mediaSlots.size == 1) "" else "s"}",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
           }
         }
-        Text("$selectedCategory • $condition • ${if (isNegotiable) "Negotiable" else "Fixed Price"}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+
+        if (mediaSlots.isNotEmpty()) {
+          val pagerState = rememberPagerState(pageCount = { mediaSlots.size })
+          Box {
+            HorizontalPager(
+              state = pagerState,
+              modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(16.dp)),
+            ) { page ->
+              val model: Any = when (val slot = mediaSlots[page]) {
+                is SellMediaSlot.Existing -> slot.image.imageUrl
+                is SellMediaSlot.Local -> Uri.parse(slot.uriString)
+              }
+              AsyncImage(
+                model = model,
+                contentDescription = "$title preview ${page + 1}",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+              )
+            }
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+              modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+            ) {
+              Text(
+                text = if (pagerState.currentPage == 0) "Cover • 1/${mediaSlots.size}" else "${pagerState.currentPage + 1}/${mediaSlots.size}",
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+              )
+            }
+          }
+        }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Surface(shape = RoundedCornerShape(999.dp), color = campusColors.mintContainer) {
+            Text(selectedCategory, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+          }
+          Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+            Text(condition, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+          }
+          if (brand.isNotBlank()) {
+            Surface(shape = RoundedCornerShape(999.dp), color = campusColors.sandContainer) {
+              Text(brand.trim(), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+            }
+          }
+        }
+
+        Text(title.ifBlank { "Untitled Item" }, style = MaterialTheme.typography.headlineSmall)
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(Formatters.formatInr(sell), style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+          if (orig != null && orig > sell) {
+            Text(Formatters.formatInr(orig), style = MaterialTheme.typography.bodyMedium, textDecoration = TextDecoration.LineThrough, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          if (discount != null) {
+            Surface(shape = RoundedCornerShape(8.dp), color = campusColors.mintHighlight) {
+              Text("$discount% OFF", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+            }
+          }
+        }
+
+        Text(
+          text = if (isNegotiable) "Negotiable • Offers welcome" else "Fixed Price",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.secondary,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Text(description, style = MaterialTheme.typography.bodyMedium)
-        Text("Meetup: $meetupLocation", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(modifier = Modifier.height(14.dp))
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = campusColors.sandContainer,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val locationTitle = listOf(collegeName.trim(), campusName.trim()).filter { it.isNotBlank() }.joinToString(" • ")
+            Text(locationTitle.ifBlank { "Campus Listing" }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text("Meetup: $meetupLocation ($contactPreference)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+
+        uiState.currentProfile?.let { seller ->
+          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+            StudentAvatar(name = seller.fullName, avatarUrl = seller.avatarUrl, sizeDp = 40, isOnline = true)
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(seller.fullName, style = MaterialTheme.typography.titleSmall)
+                if (seller.isVerified) VerifiedStudentBadge()
+              }
+              Text("${seller.course} • ${seller.academicYear}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+          }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+          OutlinedButton(
+            onClick = { showPreviewSheet = false },
+            modifier = Modifier.weight(1f).height(48.dp),
+            shape = RoundedCornerShape(12.dp),
+          ) { Text("Keep Editing") }
+          Button(
+            onClick = {
+              val prices = validateForm() ?: return@Button
+              showPreviewSheet = false
+              onPublishOrSave(
+                title,
+                brand,
+                description,
+                collegeName,
+                campusName,
+                selectedCategory,
+                prices.first,
+                prices.second,
+                condition,
+                isNegotiable,
+                meetupLocation,
+                contactPreference,
+                academicTag,
+                mediaSlots.toList(),
+                removedExistingImages.toList(),
+                true,
+              )
+            },
+            enabled = !uiState.isActionBusy,
+            modifier = Modifier.weight(1.2f).height(48.dp),
+            shape = RoundedCornerShape(12.dp),
+          ) { Text(if (isEditMode) "Update & Publish" else "Publish Now") }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
       }
     }
   }
+
+  if (showDeleteConfirm && editingListing != null) {
+    ListingDeleteDialog(
+      title = editingListing.listing.title,
+      onDismiss = { showDeleteConfirm = false },
+      onConfirm = {
+        showDeleteConfirm = false
+        onDeleteListing(editingListing.listing.id)
+      },
+    )
+  }
+
+  if (showMarkSoldDialog && editingListing != null) {
+    ListingMarkSoldDialog(
+      item = editingListing,
+      uiState = uiState,
+      onDismiss = { showMarkSoldDialog = false },
+      onMarkSoldWithBuyer = onMarkSoldWithBuyer,
+      onMarkSoldStatusOnly = { onChangeStatus(editingListing.listing.id, "sold") },
+    )
+  }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProductDetailScreen(
   uiState: CampusLoopUiState,
@@ -696,7 +1388,7 @@ fun ProductDetailScreen(
         }
 
         Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ListingModeBadge(isAuction = item.isAuctionListing)
             Surface(shape = RoundedCornerShape(999.dp), color = campusColors.mintContainer) {
               Text(
@@ -712,6 +1404,15 @@ fun ProductDetailScreen(
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
               )
+            }
+            if (item.listing.brand.isNotBlank()) {
+              Surface(shape = RoundedCornerShape(999.dp), color = campusColors.sandContainer) {
+                Text(
+                  item.listing.brand,
+                  style = MaterialTheme.typography.labelMedium,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+              }
             }
             if (item.listing.status != "active") {
               Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.errorContainer) {
@@ -784,8 +1485,21 @@ fun ProductDetailScreen(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Text("About This Item", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
               Text(item.listing.description, style = MaterialTheme.typography.bodyMedium)
+              if (item.listing.brand.isNotBlank()) {
+                Text("Brand: ${item.listing.brand}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
               if (item.listing.academicTag.isNotBlank()) {
                 Text("Stream: ${item.listing.academicTag}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+              }
+              val campusLabel = listOf(item.listing.collegeName, item.listing.campusName)
+                .filter { it.isNotBlank() }
+                .joinToString(" • ")
+              if (campusLabel.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Icon(Icons.Default.School, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(campusLabel, style = MaterialTheme.typography.bodySmall)
+                }
               }
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
@@ -830,6 +1544,8 @@ fun ProductDetailScreen(
                   text = "${item.seller?.collegeName?.ifBlank { item.listing.collegeName } ?: item.listing.collegeName} • ${item.seller?.course ?: ""} ${item.seller?.academicYear ?: ""}".trim(),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
                 if ((item.seller?.ratingCount ?: 0) > 0) {
                   Row(verticalAlignment = Alignment.CenterVertically) {
@@ -850,7 +1566,7 @@ fun ProductDetailScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
               OutlinedButton(
                 onClick = { onEditListing(item.listing.id) },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag("detail_edit_listing_btn"),
                 shape = RoundedCornerShape(12.dp),
               ) {
                 Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -862,7 +1578,8 @@ fun ProductDetailScreen(
                   val next = if (item.listing.status == "paused") "active" else "paused"
                   onChangeStatus(item.listing.id, next)
                 },
-                modifier = Modifier.weight(1f),
+                enabled = item.listing.status != "sold",
+                modifier = Modifier.weight(1f).testTag("detail_pause_resume_btn"),
                 shape = RoundedCornerShape(12.dp),
               ) {
                 Icon(
@@ -1038,17 +1755,13 @@ fun ProductDetailScreen(
   }
 
   if (showDeleteConfirm && item != null) {
-    AlertDialog(
-      onDismissRequest = { showDeleteConfirm = false },
-      title = { Text("Delete Listing?") },
-      text = { Text("Are you sure you want to permanently remove \"${item.listing.title}\"? This cannot be undone.") },
-      confirmButton = {
-        Button(
-          onClick = { showDeleteConfirm = false; onDeleteListing(item.listing.id) },
-          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-        ) { Text("Delete") }
+    ListingDeleteDialog(
+      title = item.listing.title,
+      onDismiss = { showDeleteConfirm = false },
+      onConfirm = {
+        showDeleteConfirm = false
+        onDeleteListing(item.listing.id)
       },
-      dismissButton = { OutlinedButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") } },
     )
   }
 
@@ -1072,50 +1785,87 @@ fun ProductDetailScreen(
   }
 
   if (showMarkSoldDialog && item != null) {
-    val interestedBuyers = uiState.conversations
-      .filter { it.conversation.listingId == item.listing.id }
-      .mapNotNull { thread -> thread.peerProfile?.let { it to thread.conversation.buyerId } }
-    var selectedBuyerId by remember { mutableStateOf(interestedBuyers.firstOrNull()?.second ?: "") }
-    var agreedPriceText by remember { mutableStateOf(item.listing.sellingPrice.toInt().toString()) }
-
-    AlertDialog(
-      onDismissRequest = { showMarkSoldDialog = false },
-      title = { Text("Mark Item as Sold") },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          if (interestedBuyers.isEmpty()) {
-            Text("No chat enquiries found for this item yet. Marking it sold will close the listing and notify wishlisters.")
-          } else {
-            Text("Select the campus buyer so both of you can leave a verified transaction review:", style = MaterialTheme.typography.bodySmall)
-            interestedBuyers.forEach { (profile, buyerId) ->
-              FilterChip(
-                selected = selectedBuyerId == buyerId,
-                onClick = { selectedBuyerId = buyerId },
-                label = { Text("${profile.fullName} (${profile.collegeName})") },
-              )
-            }
-            OutlinedTextField(
-              value = agreedPriceText,
-              onValueChange = { agreedPriceText = it.filter(Char::isDigit) },
-              label = { Text("Final Agreed Price (₹)") },
-              singleLine = true,
-            )
-          }
-        }
-      },
-      confirmButton = {
-        Button(
-          onClick = {
-            showMarkSoldDialog = false
-            if (selectedBuyerId.isNotBlank()) {
-              onMarkSoldWithBuyer(item, selectedBuyerId, agreedPriceText.toDoubleOrNull() ?: item.listing.sellingPrice)
-            } else {
-              onChangeStatus(item.listing.id, "sold")
-            }
-          },
-        ) { Text("Confirm Sold") }
-      },
-      dismissButton = { OutlinedButton(onClick = { showMarkSoldDialog = false }) { Text("Cancel") } },
+    ListingMarkSoldDialog(
+      item = item,
+      uiState = uiState,
+      onDismiss = { showMarkSoldDialog = false },
+      onMarkSoldWithBuyer = onMarkSoldWithBuyer,
+      onMarkSoldStatusOnly = { onChangeStatus(item.listing.id, "sold") },
     )
   }
+}
+
+@Composable
+private fun ListingDeleteDialog(
+  title: String,
+  onDismiss: () -> Unit,
+  onConfirm: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Delete Listing?") },
+    text = { Text("Are you sure you want to permanently remove \"$title\" and its uploaded photos? This cannot be undone.") },
+    confirmButton = {
+      Button(
+        onClick = onConfirm,
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+      ) { Text("Delete") }
+    },
+    dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Cancel") } },
+  )
+}
+
+@Composable
+private fun ListingMarkSoldDialog(
+  item: MarketplaceListing,
+  uiState: CampusLoopUiState,
+  onDismiss: () -> Unit,
+  onMarkSoldWithBuyer: (MarketplaceListing, String, Double) -> Unit,
+  onMarkSoldStatusOnly: () -> Unit,
+) {
+  val interestedBuyers = uiState.conversations
+    .filter { it.conversation.listingId == item.listing.id }
+    .mapNotNull { thread -> thread.peerProfile?.let { it to thread.conversation.buyerId } }
+  var selectedBuyerId by remember { mutableStateOf(interestedBuyers.firstOrNull()?.second ?: "") }
+  var agreedPriceText by remember { mutableStateOf(item.listing.sellingPrice.toInt().toString()) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Mark Item as Sold") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (interestedBuyers.isEmpty()) {
+          Text("No chat enquiries found for this item yet. Marking it sold will close the listing and notify wishlisters.")
+        } else {
+          Text("Select the campus buyer so both of you can leave a verified transaction review:", style = MaterialTheme.typography.bodySmall)
+          interestedBuyers.forEach { (profile, buyerId) ->
+            FilterChip(
+              selected = selectedBuyerId == buyerId,
+              onClick = { selectedBuyerId = buyerId },
+              label = { Text("${profile.fullName} (${profile.collegeName})") },
+            )
+          }
+          OutlinedTextField(
+            value = agreedPriceText,
+            onValueChange = { agreedPriceText = it.filter(Char::isDigit) },
+            label = { Text("Final Agreed Price (₹)") },
+            singleLine = true,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          onDismiss()
+          if (selectedBuyerId.isNotBlank()) {
+            onMarkSoldWithBuyer(item, selectedBuyerId, agreedPriceText.toDoubleOrNull() ?: item.listing.sellingPrice)
+          } else {
+            onMarkSoldStatusOnly()
+          }
+        },
+      ) { Text("Confirm Sold") }
+    },
+    dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Cancel") } },
+  )
 }

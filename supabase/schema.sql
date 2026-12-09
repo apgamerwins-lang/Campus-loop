@@ -65,7 +65,9 @@ create table if not exists public.listings (
   description text not null check (char_length(description) between 10 and 2000),
   selling_price numeric(10,2) not null check (selling_price > 0 and selling_price <= 500000),
   original_price numeric(10,2) check (original_price is null or original_price >= selling_price),
-  condition text not null check (condition in ('New', 'Like New', 'Good', 'Fair')),
+  condition text not null check (condition in ('Brand New', 'New', 'Like New', 'Good', 'Fair')),
+  brand text not null default '',
+  campus_name text not null default '',
   is_negotiable boolean not null default true,
   meetup_location text not null default 'Campus Library / Main Canteen',
   contact_preference text not null default 'In-App Chat',
@@ -78,8 +80,18 @@ create table if not exists public.listings (
   updated_at timestamptz not null default now()
 );
 
+alter table public.listings add column if not exists brand text not null default '';
+alter table public.listings add column if not exists campus_name text not null default '';
 alter table public.listings add column if not exists listing_mode text not null default 'fixed';
 alter table public.listings add column if not exists auction_id uuid;
+
+do $$
+begin
+  alter table public.listings drop constraint if exists listings_condition_check;
+  alter table public.listings add constraint listings_condition_check
+    check (condition in ('Brand New', 'New', 'Like New', 'Good', 'Fair'));
+exception when others then null;
+end $$;
 
 create index if not exists idx_listings_status_created on public.listings(status, created_at desc);
 create index if not exists idx_listings_category on public.listings(category_name, status);
@@ -108,7 +120,7 @@ create table if not exists public.auctions (
   category_name text not null default 'Others',
   title text not null check (char_length(title) between 3 and 120),
   description text not null check (char_length(description) between 10 and 2000),
-  condition text not null check (condition in ('New', 'Like New', 'Good', 'Fair')),
+  condition text not null check (condition in ('Brand New', 'New', 'Like New', 'Good', 'Fair')),
   meetup_location text not null default 'Campus Library / Main Canteen',
   starting_price numeric(10,2) not null check (starting_price > 0 and starting_price <= 500000),
   min_increment numeric(10,2) not null default 50 check (min_increment >= 1 and min_increment <= 100000),

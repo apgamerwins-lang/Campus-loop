@@ -575,11 +575,14 @@ private fun AuthenticatedMarketplaceShell(
           composable<SellRoute> {
             SellItemScreen(
               uiState = uiState,
-              onPublishOrSave = { title, desc, cat, sell, orig, cond, neg, meetup, contact, tag, uris, _, _, publish ->
+              onPublishOrSave = { title, brand, desc, college, campus, cat, sell, orig, cond, neg, meetup, contact, tag, mediaSlots, _, publish ->
                 viewModel.createListing(
                   context = context,
                   title = title,
+                  brand = brand,
                   description = desc,
+                  collegeName = college,
+                  campusName = campus,
                   categoryName = cat,
                   sellingPrice = sell,
                   originalPrice = orig,
@@ -588,7 +591,7 @@ private fun AuthenticatedMarketplaceShell(
                   meetupLocation = meetup,
                   contactPreference = contact,
                   academicTag = tag,
-                  imageUris = uris,
+                  mediaSlots = mediaSlots,
                   publishImmediately = publish,
                   onSuccess = { newId ->
                     navController.navigate(ProductDetailRoute(newId)) {
@@ -605,15 +608,21 @@ private fun AuthenticatedMarketplaceShell(
             val route = entry.toRoute<EditListingRoute>()
             val editing = uiState.selectedListing?.takeIf { it.listing.id == route.listingId }
               ?: uiState.myListings.firstOrNull { it.listing.id == route.listingId }
+            LaunchedEffect(route.listingId) {
+              if (editing == null) viewModel.loadListingDetail(route.listingId)
+            }
             SellItemScreen(
               uiState = uiState,
               editingListing = editing,
-              onPublishOrSave = { title, desc, cat, sell, orig, cond, neg, meetup, contact, tag, newUris, removedIds, keptCount, publish ->
+              onPublishOrSave = { title, brand, desc, college, campus, cat, sell, orig, cond, neg, meetup, contact, tag, mediaSlots, removedImages, publish ->
                 viewModel.updateExistingListing(
                   context = context,
                   listingId = route.listingId,
                   title = title,
+                  brand = brand,
                   description = desc,
+                  collegeName = college,
+                  campusName = campus,
                   categoryName = cat,
                   sellingPrice = sell,
                   originalPrice = orig,
@@ -623,11 +632,15 @@ private fun AuthenticatedMarketplaceShell(
                   contactPreference = contact,
                   academicTag = tag,
                   status = if (publish) "active" else "draft",
-                  newImageUris = newUris,
-                  removedImageIds = removedIds,
-                  existingImageCount = keptCount,
+                  mediaSlots = mediaSlots,
+                  removedImages = removedImages,
                   onSuccess = { navController.popBackStack() },
                 )
+              },
+              onChangeStatus = viewModel::changeListingStatus,
+              onMarkSoldWithBuyer = viewModel::markAsSoldWithBuyer,
+              onDeleteListing = { listingId ->
+                viewModel.deleteListing(listingId) { navController.popBackStack() }
               },
               onBack = { navController.popBackStack() },
             )

@@ -70,9 +70,11 @@ data class ListingDto(
   @SerialName("seller_id") val sellerId: String = "",
   @SerialName("college_id") val collegeId: String? = null,
   @SerialName("college_name") val collegeName: String = "",
+  @SerialName("campus_name") val campusName: String = "",
   @SerialName("category_id") val categoryId: String? = null,
   @SerialName("category_name") val categoryName: String = "Others",
   val title: String = "",
+  val brand: String = "",
   val description: String = "",
   @SerialName("selling_price") val sellingPrice: Double = 0.0,
   @SerialName("original_price") val originalPrice: Double? = null,
@@ -94,9 +96,11 @@ data class ListingInsertDto(
   @SerialName("seller_id") val sellerId: String,
   @SerialName("college_id") val collegeId: String? = null,
   @SerialName("college_name") val collegeName: String,
+  @SerialName("campus_name") val campusName: String = "",
   @SerialName("category_id") val categoryId: String? = null,
   @SerialName("category_name") val categoryName: String,
   val title: String,
+  val brand: String = "",
   val description: String,
   @SerialName("selling_price") val sellingPrice: Double,
   @SerialName("original_price") val originalPrice: Double? = null,
@@ -125,6 +129,16 @@ data class ListingImageInsertDto(
   @SerialName("storage_path") val storagePath: String,
   @SerialName("sort_order") val sortOrder: Int = 0,
 )
+
+sealed interface SellMediaSlot {
+  val stableKey: String
+  data class Existing(val image: ListingImageDto) : SellMediaSlot {
+    override val stableKey: String = "existing_${image.id}"
+  }
+  data class Local(val uriString: String, val slotId: String) : SellMediaSlot {
+    override val stableKey: String = "local_$slotId"
+  }
+}
 
 data class MarketplaceListing(
   val listing: ListingDto,
@@ -712,9 +726,12 @@ data class AdminDashboardStats(
 )
 
 object CampusPresets {
+  const val MAX_LISTING_IMAGES = 8
   val courses = listOf("B.Tech", "B.E.", "BBA", "BCA", "B.Sc", "B.Com", "BA", "M.Tech", "MBA", "MCA", "Ph.D")
   val academicYears = listOf("1st Year", "2nd Year", "3rd Year", "4th Year", "PG / Other")
-  val conditions = listOf("New", "Like New", "Good", "Fair")
+  val conditions = listOf("Brand New", "Like New", "Good", "Fair")
+  val campusNames = listOf("Main Campus", "North Campus", "South Campus", "East Campus", "Hostel Zone")
+  val meetupSpots = listOf("Central Library", "Main Canteen", "Academic Block", "Student Center", "Main Gate")
   val academicTags = listOf("1st Year Common", "CSE / IT", "ECE / EEE", "Mechanical", "Civil", "Management / Commerce", "GATE / CAT Prep", "Hostel & General")
   val contactPreferences = listOf("In-App Chat", "In-App Chat (Meet at Library)", "In-App Chat (Meet at Main Gate)")
 

@@ -215,4 +215,22 @@ class CampusLoopCoreTest {
     assertEquals(3, stats.liveAuctions)
     assertEquals(5, stats.totalGroups)
   }
+
+  @Test
+  fun `sell presets support 8 images, brand new condition, and brand campus fields`() {
+    assertEquals(8, CampusPresets.MAX_LISTING_IMAGES)
+    assertEquals(listOf("Brand New", "Like New", "Good", "Fair"), CampusPresets.conditions)
+    val dto = ListingDto(
+      id = "l-brand",
+      title = "Casio fx-991EX",
+      brand = "Casio",
+      campusName = "Main Campus",
+      condition = "Brand New",
+      sellingPrice = 750.0,
+      originalPrice = 1500.0,
+    )
+    assertEquals("Casio", dto.brand)
+    assertEquals("Main Campus", dto.campusName)
+    assertEquals("Brand New", dto.condition)
+  }
 }

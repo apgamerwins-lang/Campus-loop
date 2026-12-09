@@ -26,6 +26,7 @@ import com.example.data.model.MarketplaceListing
 import com.example.data.model.NotificationDto
 import com.example.data.model.ReportDto
 import com.example.data.model.ReviewWithAuthor
+import com.example.data.model.SellMediaSlot
 import com.example.data.model.StudentProfile
 import com.example.data.model.TransactionDto
 import com.example.data.repository.AuthRepository
@@ -101,6 +102,8 @@ data class CampusLoopUiState(
   val adminStudents: List<StudentProfile> = emptyList(),
   val adminListings: List<MarketplaceListing> = emptyList(),
   val isActionBusy: Boolean = false,
+  val uploadProgress: Float? = null,
+  val uploadStatusText: String? = null,
   val snackbarMessage: String? = null,
   val authErrorMessage: String? = null,
 ) {
@@ -539,7 +542,10 @@ class CampusLoopViewModel(
   fun createListing(
     context: Context,
     title: String,
+    brand: String,
     description: String,
+    collegeName: String,
+    campusName: String,
     categoryName: String,
     sellingPrice: Double,
     originalPrice: Double?,
@@ -548,7 +554,7 @@ class CampusLoopViewModel(
     meetupLocation: String,
     contactPreference: String,
     academicTag: String,
-    imageUris: List<Uri>,
+    mediaSlots: List<SellMediaSlot>,
     publishImmediately: Boolean,
     onSuccess: (String) -> Unit,
   ) {
@@ -557,13 +563,26 @@ class CampusLoopViewModel(
       return
     }
     val categoryId = _uiState.value.categories.firstOrNull { it.name == categoryName }?.id
+    val collegeId = _uiState.value.colleges.firstOrNull { it.name.equals(collegeName.trim(), ignoreCase = true) }?.id
+      ?: profile.collegeId
+    val totalLocal = mediaSlots.count { it is SellMediaSlot.Local }
     viewModelScope.launch {
-      _uiState.update { it.copy(isActionBusy = true) }
+      _uiState.update {
+        it.copy(
+          isActionBusy = true,
+          uploadProgress = if (totalLocal > 0) 0.05f else null,
+          uploadStatusText = if (totalLocal > 0) "Starting upload ($totalLocal photos)..." else "Saving listing...",
+        )
+      }
       val res = marketRepo.createListing(
         context = context,
         sellerProfile = profile,
         title = title,
+        brand = brand,
         description = description,
+        collegeId = collegeId,
+        collegeName = collegeName,
+        campusName = campusName,
         categoryId = categoryId,
         categoryName = categoryName,
         sellingPrice = sellingPrice,
@@ -573,10 +592,14 @@ class CampusLoopViewModel(
         meetupLocation = meetupLocation,
         contactPreference = contactPreference,
         academicTag = academicTag,
-        imageUris = imageUris,
+        mediaSlots = mediaSlots,
         publishImmediately = publishImmediately,
+        onUploadProgress = { completed, total, statusText ->
+          val progress = if (total > 0) (completed.toFloat() / total.toFloat()).coerceIn(0.05f, 1f) else null
+          _uiState.update { it.copy(uploadProgress = progress, uploadStatusText = statusText) }
+        },
       )
-      _uiState.update { it.copy(isActionBusy = false) }
+      _uiState.update { it.copy(isActionBusy = false, uploadProgress = null, uploadStatusText = null) }
       res.fold(
         onSuccess = { created ->
           _uiState.update {
@@ -600,7 +623,10 @@ class CampusLoopViewModel(
     context: Context,
     listingId: String,
     title: String,
+    brand: String,
     description: String,
+    collegeName: String,
+    campusName: String,
     categoryName: String,
     sellingPrice: Double,
     originalPrice: Double?,
@@ -610,21 +636,33 @@ class CampusLoopViewModel(
     contactPreference: String,
     academicTag: String,
     status: String,
-    newImageUris: List<Uri>,
-    removedImageIds: List<String>,
-    existingImageCount: Int,
+    mediaSlots: List<SellMediaSlot>,
+    removedImages: List<ListingImageDto>,
     onSuccess: () -> Unit,
   ) {
     val uid = _uiState.value.currentUserId ?: return
     val categoryId = _uiState.value.categories.firstOrNull { it.name == categoryName }?.id
+    val collegeId = _uiState.value.colleges.firstOrNull { it.name.equals(collegeName.trim(), ignoreCase = true) }?.id
+      ?: _uiState.value.currentProfile?.collegeId
+    val totalLocal = mediaSlots.count { it is SellMediaSlot.Local }
     viewModelScope.launch {
-      _uiState.update { it.copy(isActionBusy = true) }
+      _uiState.update {
+        it.copy(
+          isActionBusy = true,
+          uploadProgress = if (totalLocal > 0) 0.05f else null,
+          uploadStatusText = if (totalLocal > 0) "Uploading $totalLocal new photo(s)..." else "Updating listing...",
+        )
+      }
       val res = marketRepo.updateListing(
         context = context,
         sellerId = uid,
         listingId = listingId,
         title = title,
+        brand = brand,
         description = description,
+        collegeId = collegeId,
+        collegeName = collegeName,
+        campusName = campusName,
         categoryId = categoryId,
         categoryName = categoryName,
         sellingPrice = sellingPrice,
@@ -635,11 +673,14 @@ class CampusLoopViewModel(
         contactPreference = contactPreference,
         academicTag = academicTag,
         status = status,
-        newImageUris = newImageUris,
-        removedImageIds = removedImageIds,
-        existingImageCount = existingImageCount,
+        mediaSlots = mediaSlots,
+        removedImages = removedImages,
+        onUploadProgress = { completed, total, statusText ->
+          val progress = if (total > 0) (completed.toFloat() / total.toFloat()).coerceIn(0.05f, 1f) else null
+          _uiState.update { it.copy(uploadProgress = progress, uploadStatusText = statusText) }
+        },
       )
-      _uiState.update { it.copy(isActionBusy = false) }
+      _uiState.update { it.copy(isActionBusy = false, uploadProgress = null, uploadStatusText = null) }
       res.fold(
         onSuccess = {
           _uiState.update { it.copy(snackbarMessage = "Listing updated") }
